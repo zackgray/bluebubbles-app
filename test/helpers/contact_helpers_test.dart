@@ -2,7 +2,7 @@ import 'package:bluebubbles/helpers/helpers.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Whether the contact sync would link these two addresses: it matches when their variant sets share an element.
-bool _sameNumber(String a, String b) => phoneNumberVariants(a).intersection(phoneNumberVariants(b)).isNotEmpty;
+bool _sameNumber(String a, String b) => phoneNumbersMatch(a, b);
 
 void main() {
   group('phoneNumberVariants', () {

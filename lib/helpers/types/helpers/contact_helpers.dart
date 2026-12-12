@@ -107,3 +107,6 @@ Set<String> phoneNumberVariants(String phone) {
 
   return variants;
 }
+
+/// Whether two phone numbers are the same number, allowing either to be missing its country code.
+bool phoneNumbersMatch(String a, String b) => phoneNumberVariants(a).intersection(phoneNumberVariants(b)).isNotEmpty;

@@ -594,17 +594,16 @@ class ContactV2Actions {
     return await Database.runInTransaction(TxMode.read, () {
       final contactsBox = Database.contactsV2;
 
-      // Normalize the search address
-      final normalized =
-          address.contains('@') ? ContactV2.normalizeEmail(address) : ContactV2.normalizePhoneNumber(address);
+      // Phones match the way syncContactsToHandles matches them, so a contact saved without its country code
+      // is found for a handle that has one. Emails match exactly.
+      final isEmail = address.contains('@');
+      final email = isEmail ? ContactV2.normalizeEmail(address) : null;
 
-      // Search through all contacts for a match
-      final allContacts = contactsBox.getAll();
-
-      for (final contact in allContacts) {
-        if (contact.hasMatchingAddress(normalized)) {
-          return contact.id;
-        }
+      for (final contact in contactsBox.getAll()) {
+        final found = contact.addresses.any((contactAddress) => isEmail
+            ? contactAddress.contains('@') && ContactV2.normalizeEmail(contactAddress) == email
+            : !contactAddress.contains('@') && phoneNumbersMatch(address, contactAddress));
+        if (found) return contact.id;
       }
 
       return null;
