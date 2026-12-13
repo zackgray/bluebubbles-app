@@ -88,6 +88,7 @@ class ChatsService {
 
   /// Listeners for redacted mode settings to update all ChatStates
   StreamSubscription? _redactedModeListener;
+  StreamSubscription? _filterUnknownSendersListener;
   StreamSubscription? _hideContactInfoListener;
   StreamSubscription? _hideMessageContentListener;
   StreamSubscription? _generateFakeAvatarsListener;
@@ -134,6 +135,17 @@ class ChatsService {
     return sortedChats[index];
   }
 
+  /// Whether [chat] is a 1:1 chat with a handle that matches no contact.
+  /// Shared by the chat list filters and the unread count so they always agree.
+  ///
+  /// Reads the handle from the chat's [HandleState] when there is one: a contact sync replaces that handle, while
+  /// the relation cached on [Chat.handles] still says "no contact" for a handle that was linked after it was read.
+  bool _isUnknownSender(Chat chat) {
+    if (chat.isGroup) return false;
+    final handle = chatStates[chat.guid]?.participants.firstOrNull?.handle ?? chat.handles.firstOrNull;
+    return handle?.contactsV2.isEmpty != false;
+  }
+
   /// Get filtered chats (archived, unknown senders, pinned)
   List<Chat> getFilteredChats({
     bool? showArchived,
@@ -156,11 +168,9 @@ class ChatsService {
     // Apply unknown senders filter
     if (showUnknown != null && SettingsSvc.settings.filterUnknownSenders.value) {
       if (showUnknown) {
-        chats = chats.where((e) => !e.isGroup && e.handles.firstOrNull?.contactsV2.isEmpty != false).toList();
+        chats = chats.where(_isUnknownSender).toList();
       } else {
-        chats = chats
-            .where((e) => e.isGroup || (!e.isGroup && e.handles.firstOrNull?.contactsV2.isNotEmpty == true))
-            .toList();
+        chats = chats.where((e) => !_isUnknownSender(e)).toList();
       }
     }
 
@@ -180,11 +190,9 @@ class ChatsService {
       // chip so the two mechanisms can't fight and produce a confusing empty list.
       if (!SettingsSvc.settings.filterUnknownSenders.value) {
         if (filters.senderFilter == ChatSenderFilter.known) {
-          chats = chats
-              .where((e) => e.isGroup || (!e.isGroup && e.handles.firstOrNull?.contactsV2.isNotEmpty == true))
-              .toList();
+          chats = chats.where((e) => !_isUnknownSender(e)).toList();
         } else if (filters.senderFilter == ChatSenderFilter.unknown) {
-          chats = chats.where((e) => !e.isGroup && e.handles.firstOrNull?.contactsV2.isEmpty != false).toList();
+          chats = chats.where(_isUnknownSender).toList();
         }
       }
 
@@ -449,6 +457,10 @@ class ChatsService {
     chatState.hasUnreadMessage.listen((hasUnread) {
       _recalculateUnreadCount();
     });
+    // Archived chats are excluded from the count
+    chatState.isArchived.listen((_) {
+      _recalculateUnreadCount();
+    });
   }
 
   /// The filter selection currently saved as default (see
@@ -535,10 +547,14 @@ class ChatsService {
   void _setupRedactedModeListeners() {
     // Cancel existing listeners if any
     _redactedModeListener?.cancel();
+    _filterUnknownSendersListener?.cancel();
     _hideContactInfoListener?.cancel();
     _hideMessageContentListener?.cancel();
     _generateFakeAvatarsListener?.cancel();
     _hideAttachmentsListener?.cancel();
+
+    // Unknown-sender chats are excluded from the unread count while the filter is on
+    _filterUnknownSendersListener = SettingsSvc.settings.filterUnknownSenders.listen((_) => _recalculateUnreadCount());
 
     // Listen to redacted mode master toggle - when enabled, redact all chats; when disabled, unredact all
     _redactedModeListener = SettingsSvc.settings.redactedMode.listen((enabled) {
@@ -593,9 +609,17 @@ class ChatsService {
     });
   }
 
-  /// Recalculate the global unread count based on all chat states
+  /// Recalculate the global unread count based on all chat states.
+  /// Archived chats and (when the filter is on) unknown senders don't count.
   void _recalculateUnreadCount() {
-    final count = chatStates.values.where((state) => state.hasUnreadMessage.value).length;
+    final filterUnknown = SettingsSvc.settings.filterUnknownSenders.value;
+    // Check unread first: chat.handles is a lazy relation, only touch it for the few unread chats
+    final count = chatStates.values
+        .where((state) =>
+            state.hasUnreadMessage.value &&
+            !state.isArchived.value &&
+            !(filterUnknown && _isUnknownSender(state.chat)))
+        .length;
     if (unreadCount.value != count) {
       unreadCount.value = count;
     }
@@ -634,6 +658,7 @@ class ChatsService {
     countSub?.cancel();
     _listVersionUpdateTimer?.cancel();
     _redactedModeListener?.cancel();
+    _filterUnknownSendersListener?.cancel();
     _hideContactInfoListener?.cancel();
     _hideMessageContentListener?.cancel();
     _generateFakeAvatarsListener?.cancel();
@@ -761,6 +786,9 @@ class ChatsService {
       if (sortOrderChanged || override) {
         _repositionChat(state.chat, immediate: immediate);
       }
+
+      // A newly linked contact can change whether this chat counts as unread
+      _recalculateUnreadCount();
 
       return true;
     }
